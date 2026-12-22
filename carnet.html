@@ -4616,6 +4616,114 @@ document.getElementById('delete-selection-toolbar-btn').onclick = ()=>{
   if(canvas && canvas._deleteZoneSelection) canvas._deleteZoneSelection();
 };
 
+/* ============ VERROU AUTOMATIQUE DES IMAGES COLLÉES ============
+   Demande explicite de l'utilisateur :
+   1) une image vient d'être collée -> dès qu'on clique/écrit À CÔTÉ, son point passe au rouge ;
+   2) double-clic (souris, stylet ou doigt) sur une image verrouillée -> son point repasse au vert.
+   Une image verrouillée laisse passer les clics (pointer-events:none), donc un "dblclick" posé sur
+   elle ne se déclencherait jamais : on observe ici les appuis au niveau du document, sans bloquer
+   les gestes habituels. */
+const pendingAutoLockIds = new Set(); // images collées, pas encore verrouillées
+let lockTapDown = null;               // appui en cours
+let lockLastTap = null;               // 1er tap d'un éventuel double-clic sur une image verrouillée
+
+function armImageAutoLock(id){ pendingAutoLockIds.add(id); }
+function findElementAnywhere(id){
+  for(const c of data.classeurs) for(const s of c.sections) for(const p of s.pages) for(const sh of p.sheets){
+    const el = sh.elements.find(x=>x.id===id); if(el) return el;
+  }
+  return null;
+}
+function setImageLocked(el, locked){
+  el.locked = locked;
+  const div = document.querySelector(`.image-el[data-el-id="${el.id}"]`);
+  if(div){
+    div.classList.toggle('locked', locked);
+    const lock = div.querySelector('.el-lock');
+    if(lock){
+      lock.classList.toggle('locked', locked);
+      lock.title = locked ? 'Verrouillée (point rouge) — double-clique sur l\'image pour déverrouiller' : 'Déverrouillée (point vert) — clique pour ancrer, empêche de la déplacer par erreur en faisant défiler au doigt';
+    }
+  }
+  // Écriture différée (comme un trait) : pas de ralentissement si on se met à écrire tout de suite,
+  // et Annuler (Ctrl+Z) ne compte pas ce verrouillage comme une étape à part.
+  inkDirty = true;
+  scheduleInkFlush();
+}
+function autoLockPendingImages(exceptId){
+  [...pendingAutoLockIds].forEach(id=>{
+    if(id===exceptId) return;
+    pendingAutoLockIds.delete(id);
+    const el = findElementAnywhere(id);
+    if(el && !el.locked) setImageLocked(el, true);
+  });
+}
+
+document.addEventListener('pointerdown', (e)=>{
+  if(e.pointerType==='pen' && e.pressure===0) return; // survol du stylet, pas de contact réel
+  lockTapDown = null;
+  const canvas = e.target.closest && e.target.closest('.page-canvas');
+  if(!canvas || e.button!==0 || pinching || touchPoints.size>=2 || e.target.closest('.zone-actions, .el-lock')){ lockLastTap = null; return; }
+  const sheet = findSheetById(canvas.dataset.sheetId);
+  if(!sheet) return;
+  const rect = canvas.getBoundingClientRect();
+  const scale = rect.width / canvas.offsetWidth || 1;
+  const x = (e.clientX-rect.left)/scale, y = (e.clientY-rect.top)/scale;
+  const hit = findMovableAt(sheet, x, y);
+  const onImageDiv = e.target.closest('.image-el'); // image ou l'une de ses poignées (qui débordent un peu)
+  const hitId = onImageDiv ? onImageDiv.dataset.elId : (hit ? hit.id : null);
+
+  // Stylet/souris : verrouille tout de suite. Doigt : seulement si c'est un tap (voir pointerup),
+  // pour ne pas verrouiller en faisant simplement défiler la feuille.
+  if(pendingAutoLockIds.size && e.pointerType!=='touch') autoLockPendingImages(hitId);
+
+  const canUnlock = hit && hit.locked && tool!=='eraser' && e.buttons!==32 && !findTextAt(canvas, sheet, x, y);
+  const second = !!(lockLastTap && Date.now()-lockLastTap.t < 400);
+  // Au 2e tap de l'outil Texte, le texte vide créé par le 1er est sous le pointeur : on l'ignore.
+  const emptyTextUnder = second && activeTextEdit && activeTextEdit.div.textContent.trim()==='';
+  lockTapDown = {
+    pointerId: e.pointerId, type: e.pointerType, sheet, hitId, t: Date.now(), cx: e.clientX, cy: e.clientY,
+    lockedId: (canUnlock || (hit && hit.locked && tool!=='eraser' && emptyTextUnder)) ? hit.id : null,
+    count: sheet.elements.length, moved: false
+  };
+}, true);
+document.addEventListener('pointermove', (e)=>{
+  const d = lockTapDown;
+  if(d && e.pointerId===d.pointerId && Math.hypot(e.clientX-d.cx, e.clientY-d.cy) > (d.type==='touch' ? 12 : 6)) d.moved = true;
+}, true);
+document.addEventListener('pointercancel', ()=>{ lockTapDown = null; lockLastTap = null; }, true);
+document.addEventListener('pointerup', (e)=>{
+  const d = lockTapDown;
+  if(!d || e.pointerId!==d.pointerId) return;
+  lockTapDown = null;
+  const isTap = !d.moved && !pinching;
+  if(isTap && d.type==='touch' && pendingAutoLockIds.size) autoLockPendingImages(d.hitId);
+  if(!isTap || !d.lockedId || Date.now()-d.t > 350){ lockLastTap = null; return; }
+  const l = lockLastTap;
+  // Tolérance courte au stylet/à la souris : deux points écrits côte à côte sur une photo (":", "ï")
+  // ne doivent pas être pris pour un double-clic.
+  const maxDist = d.type==='touch' ? 40 : 12;
+  if(!(l && l.id===d.lockedId && d.t-l.t < 400 && Math.hypot(d.cx-l.cx, d.cy-l.cy) < maxDist)){
+    lockLastTap = { id: d.lockedId, t: Date.now(), cx: d.cx, cy: d.cy, count: d.count };
+    return;
+  }
+  lockLastTap = null;
+  // Laisse d'abord l'outil actif terminer son propre traitement du 2e clic, puis efface ce que les
+  // deux clics ont pu laisser (micro-traits en Stylo, texte vide en Texte).
+  setTimeout(()=>{
+    if(activeTextEdit && activeTextEdit.div.textContent.trim()==='') activeTextEdit.div.blur();
+    const ids = new Set(d.sheet.elements.slice(l.count).filter(x=>x.type==='stroke').map(x=>x.id));
+    if(ids.size){
+      d.sheet.elements = d.sheet.elements.filter(x=>!ids.has(x.id));
+      undoStack = undoStack.filter(o=> !(o && typeof o==='object' && ids.has(o.el.id)));
+      ids.forEach(id=>{ const p = document.querySelector(`path[data-el-id="${id}"]`); if(p) p.remove(); });
+      updateUndoRedoButtons();
+    }
+    const el = findElementAnywhere(d.lockedId);
+    if(el && el.locked) setImageLocked(el, false);
+  }, 0);
+}, true);
+
 /* ============ PRINT ============ */
 function openPrintMenu(){
   const section = activeSection();
@@ -4856,6 +4964,7 @@ function insertImageBlob(blob, sheet, atX, atY, layer){
           layer: layer==='front' ? 'front' : 'back' // 'back' (défaut) = derrière les traits/textes, comme avant
         };
         sheet.elements.push(el);
+        armImageAutoLock(el.id); // point rouge automatique au prochain clic à côté
         save();
         renderCanvasStack();
         resolve();
