@@ -722,7 +722,10 @@
 // À incrémenter à CHAQUE nouvelle version livrée (voir #app-version-label dans la sidebar et le
 // message affiché après un clic sur 🔄) -- sert de repère vérifiable pour confirmer qu'une mise à
 // jour a bien apporté une version plus récente, pas juste re-téléchargé ce qui était déjà en ligne.
-const APP_BUILD = 'v80';
+// C'est une DATE (AAAA-MM-JJ HH:MM), remplie toute seule par "Mise en ligne.bat" à chaque envoi.
+// Garder ce format : une fois les chiffres seuls conservés, il se compare comme un numéro.
+const APP_BUILD = '2026-12-22 16:20';
+const APP_BUILD_LABEL = APP_BUILD.replace(/^(\d+)-(\d+)-(\d+) (\d+):(\d+)$/, '$3/$2/$1 à $4h$5');
 const PAGE_W = 794, PAGE_H = 1123; // A4 @ 96dpi, portrait
 const COLORS = ['#000000','#dc2626','#16a34a','#2563eb','#e8491d','#9333ea','#f5a623','#0891b2'];
 const HIGHLIGHT_COLORS = ['#fff176','#a5d6a7','#f48fb1','#90caf9','#ffb74d'];
@@ -6676,7 +6679,7 @@ setInterval(autoBackup, AUTO_BACKUP_INTERVAL);
 // le fichier a été re-téléchargé avec succès, pas qu'il s'agit forcément d'une version différente
 // de celle d'avant (ex: si GitHub Pages n'a pas encore fini de publier le dernier push).
 const versionLabelEl = document.getElementById('app-version-label');
-if(versionLabelEl) versionLabelEl.textContent = APP_BUILD;
+if(versionLabelEl) versionLabelEl.textContent = APP_BUILD_LABEL;
 
 if('serviceWorker' in navigator){
   window.addEventListener('load', ()=>{
@@ -6760,9 +6763,9 @@ if('serviceWorker' in navigator){
   const afterNum = parseInt(String(APP_BUILD).replace(/[^0-9]/g,''), 10);
   const improved = !isNaN(beforeNum) && !isNaN(afterNum) && afterNum > beforeNum;
   if(!beforeVersion || improved){
-    showInfoMessage('✓ Mise à jour réussie ' + updateStamp + ' — tu as maintenant la version ' + APP_BUILD + '.');
+    showInfoMessage('✓ Mise à jour réussie — tu as maintenant la version du ' + APP_BUILD_LABEL + '.');
   } else {
-    showInfoMessage(`⚠️ La mise à jour n'a probablement pas eu lieu : toujours la version ${APP_BUILD} (comme avant). GitHub n'a peut-être pas encore fini de publier ton dernier envoi — attends une minute et réessaie "🔄".`);
+    showInfoMessage(`⚠️ La mise à jour n'a probablement pas eu lieu : toujours la version du ${APP_BUILD_LABEL} (comme avant). GitHub n'a peut-être pas encore fini de publier ton dernier envoi — attends une minute et réessaie "🔄".`);
   }
 })();
 </script>
