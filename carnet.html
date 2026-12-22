@@ -724,7 +724,7 @@
 // jour a bien apporté une version plus récente, pas juste re-téléchargé ce qui était déjà en ligne.
 // C'est une DATE (AAAA-MM-JJ HH:MM), remplie toute seule par "Mise en ligne.bat" à chaque envoi.
 // Garder ce format : une fois les chiffres seuls conservés, il se compare comme un numéro.
-const APP_BUILD = '2026-12-22 16:20';
+const APP_BUILD = '2026-12-22 17:19';
 const APP_BUILD_LABEL = APP_BUILD.replace(/^(\d+)-(\d+)-(\d+) (\d+):(\d+)$/, '$3/$2/$1 à $4h$5');
 const PAGE_W = 794, PAGE_H = 1123; // A4 @ 96dpi, portrait
 const COLORS = ['#000000','#dc2626','#16a34a','#2563eb','#e8491d','#9333ea','#f5a623','#0891b2'];
@@ -3090,6 +3090,7 @@ function imageElDom(el, page){
     div.classList.toggle('locked', el.locked);
     lock.classList.toggle('locked', el.locked);
     lock.title = el.locked ? 'Verrouillée (point rouge) — clique pour déverrouiller' : 'Déverrouillée (point vert) — clique pour ancrer, empêche de la déplacer par erreur en faisant défiler au doigt';
+    if(!el.locked) armImageAutoLock(el.id); // déverrouillée par le point : rouge au prochain clic à côté
     save();
   };
 
@@ -4622,7 +4623,8 @@ document.getElementById('delete-selection-toolbar-btn').onclick = ()=>{
 /* ============ VERROU AUTOMATIQUE DES IMAGES COLLÉES ============
    Demande explicite de l'utilisateur :
    1) une image vient d'être collée -> dès qu'on clique/écrit À CÔTÉ, son point passe au rouge ;
-   2) double-clic (souris, stylet ou doigt) sur une image verrouillée -> son point repasse au vert.
+   2) double-clic (souris, stylet ou doigt) sur une image verrouillée -> son point repasse au vert ;
+   3) une fois déplacée, un clic à côté la repasse au rouge, à chaque fois.
    Une image verrouillée laisse passer les clics (pointer-events:none), donc un "dblclick" posé sur
    elle ne se déclencherait jamais : on observe ici les appuis au niveau du document, sans bloquer
    les gestes habituels. */
@@ -4679,6 +4681,12 @@ document.addEventListener('pointerdown', (e)=>{
   // Stylet/souris : verrouille tout de suite. Doigt : seulement si c'est un tap (voir pointerup),
   // pour ne pas verrouiller en faisant simplement défiler la feuille.
   if(pendingAutoLockIds.size && e.pointerType!=='touch') autoLockPendingImages(hitId);
+  // Image verte qu'on vient de toucher (pour la déplacer, l'agrandir...) : elle repassera au rouge
+  // au prochain clic à côté. Au doigt, seulement si elle est sélectionnée (sinon c'est un défilement).
+  if(hitId && tool!=='eraser' && (e.pointerType!=='touch' || selectedElId===hitId)){
+    const touched = sheet.elements.find(el=>el.id===hitId);
+    if(touched && touched.type==='image' && !touched.locked) armImageAutoLock(hitId);
+  }
 
   const canUnlock = hit && hit.locked && tool!=='eraser' && e.buttons!==32 && !findTextAt(canvas, sheet, x, y);
   const second = !!(lockLastTap && Date.now()-lockLastTap.t < 400);
@@ -4723,7 +4731,7 @@ document.addEventListener('pointerup', (e)=>{
       updateUndoRedoButtons();
     }
     const el = findElementAnywhere(d.lockedId);
-    if(el && el.locked) setImageLocked(el, false);
+    if(el && el.locked){ setImageLocked(el, false); armImageAutoLock(el.id); } // redeviendra rouge au prochain clic à côté
   }, 0);
 }, true);
 
